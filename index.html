@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>九寶六壬 - 阴盘六壬专业排盘系统</title>
+    <!-- 核心外部依赖库 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/lunar-javascript/lunar.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;700;900&display=swap');
+        
+        :root {
+            --gold: #d4af37;
+            --dark-bg: #050505;
+            --panel-bg: #0f0f0f;
+        }
+
+        body { 
+            font-family: 'Noto Serif SC', serif;
+            background-color: var(--dark-bg); 
+            color: var(--gold);
+            margin: 0;
+            padding: 0;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* 隐藏滚动条但保留功能 */
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-track { background: #000; }
+        ::-webkit-scrollbar-thumb { background: var(--gold); border-radius: 10px; }
+
+        .gold-bg { background-color: var(--gold); color: #000; }
+        
+        .palace-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            grid-template-rows: repeat(4, 1fr);
+            gap: 1px;
+            background-color: var(--gold); 
+            border: 2px solid var(--gold);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+
+        .palace-cell {
+            background-color: #0a0a0a; 
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 4px 0;
+            line-height: 1.2;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .void-circle {
+            border: 1.5px solid var(--gold);
+            border-radius: 999px;
+            width: 2.2rem;
+            height: 2.2rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: -2px 0;
+            color: #fff;
+            box-shadow: 0 0 10px rgba(212,175,55,0.3);
+        }
+
+        @media (max-width: 640px) {
+            .void-circle { width: 1.6rem; height: 1.6rem; }
+            .palace-cell { padding: 2px 0; }
+        }
+
+        input, select {
+            background: #1a1a1a;
+            border: 1px solid #333;
+            color: var(--gold);
+            padding: 6px 10px;
+            border-radius: 4px;
+            outline: none;
+            font-size: 0.75rem;
+            transition: all 0.2s;
+        }
+        
+        input:focus, select:focus {
+            border-color: var(--gold);
+            box-shadow: 0 0 5px rgba(212,175,55,0.5);
+        }
+
+        /* PDF 导出专用样式优化 */
+        .pdf-content {
+            width: 100%;
+            max-width: 800px;
+            margin: 0 auto;
+            background-color: var(--dark-bg);
+        }
+
+        @media print {
+            .no-print { display: none !important; }
+        }
+    </style>
+</head>
+<body class="p-2 sm:p-4 md:p-6 lg:p-10">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo, useEffect, useRef } = React;
+
+        // --- 核心术数数据 ---
+        const GAN = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"];
+        const ZHI = ["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"];
+        const SHI_ER_SHEN = ["贵", "螣", "朱", "六", "勾", "青", "空", "白", "常", "玄", "阴", "后"];
+        const JI_GONG = { "甲": "寅", "乙": "辰", "丙": "巳", "丁": "未", "戊": "巳", "己": "未", "庚": "申", "辛": "戌", "壬": "亥", "癸": "丑" };
+        
+        const SIXTY_JIAZI = [];
+        for (let i = 0; i < 60; i++) {
+            SIXTY_JIAZI.push(GAN[i % 10] + ZHI[i % 12]);
+        }
+
+        const YUE_JIANG_LIST = [
+            { term: "雨水", jiang: "亥", alias: "登明" },
+            { term: "春分", jiang: "戌", alias: "河魁" },
+            { term: "谷雨", jiang: "酉", alias: "从魁" },
+            { term: "小满", jiang: "申", alias: "传送" },
+            { term: "夏至", jiang: "未", alias: "小吉" },
+            { term: "大暑", jiang: "午", alias: "胜光" },
+            { term: "处暑", jiang: "巳", alias: "太乙" },
+            { term: "秋分", jiang: "辰", alias: "天罡" },
+            { term: "霜降", jiang: "卯", alias: "太冲" },
+            { term: "小雪", jiang: "寅", alias: "功曹" },
+            { term: "冬至", jiang: "丑", alias: "大吉" },
+            { term: "大寒", jiang: "子", alias: "神后" }
+        ];
+
+        const GUI_REN_MAP = {
+            "甲": { yang: "丑", yin: "未" }, "戊": { yang: "丑", yin: "未" }, "庚": { yang: "丑", yin: "未" },
+            "乙": { yang: "子", yin: "申" }, "己": { yang: "子", yin: "申" },
+            "丙": { yang: "亥", yin: "酉" }, "丁": { yang: "亥", yin: "酉" },
+            "壬": { yang: "巳", yin: "卯" }, "癸": { yang: "巳", yin: "卯" },
+            "辛": { yang: "午", yin: "寅" }
+        };
+
+        const PALACE_MAP = [
+            { ui: 0, zIndex: 5 },  { ui: 1, zIndex: 6 },  { ui: 2, zIndex: 7 },  { ui: 3, zIndex: 8 }, 
+            { ui: 4, zIndex: 4 },  { ui: 7, zIndex: 9 },                                              
+            { ui: 8, zIndex: 3 },  { ui: 11, zIndex: 10 },                                             
+            { ui: 12, zIndex: 2 }, { ui: 13, zIndex: 1 }, { ui: 14, zIndex: 0 }, { ui: 15, zIndex: 11 } 
+        ];
+
+        const App = () => {
+            const [dateStr, setDateStr] = useState("");
+            const [manualYueJiang, setManualYueJiang] = useState(""); 
+            const [manualPillar, setManualPillar] = useState(""); 
+            const [isExporting, setIsExporting] = useState(false);
+            const printRef = useRef();
+
+            // 初始化当前本地时间
+            useEffect(() => {
+                const now = new Date();
+                const offset = now.getTimezoneOffset() * 60000;
+                const localISOTime = (new Date(now - offset)).toISOString().slice(0, 16);
+                setDateStr(localISOTime);
+            }, []);
+
+            const chart = useMemo(() => {
+                if (!dateStr) return null;
+                const solar = Solar.fromDate(new Date(dateStr));
+                const lunar = Lunar.fromSolar(solar);
+                
+                const yearP = lunar.getYearInGanZhi();
+                const monthP = lunar.getMonthInGanZhi();
+                const dayP = lunar.getDayInGanZhi();
+                const hourP = lunar.getTimeInGanZhi();
+
+                // 用神逻辑
+                let useStem, useBranch;
+                if (manualPillar) {
+                    useStem = manualPillar[0];
+                    useBranch = manualPillar[1];
+                } else {
+                    useStem = dayP[0];
+                    useBranch = dayP[1];
+                }
+
+                // 月将逻辑 (严格中气换将)
+                let currentYueJiang = "";
+                let currentAlias = "";
+                if (manualYueJiang) {
+                    currentYueJiang = manualYueJiang;
+                    currentAlias = YUE_JIANG_LIST.find(m => m.jiang === manualYueJiang)?.alias || "";
+                } else {
+                    let tempLunar = lunar;
+                    // 向上回溯寻找最近的中气
+                    for (let i = 0; i < 5; i++) {
+                        const term = tempLunar.getPrevJieQi();
+                        const matched = YUE_JIANG_LIST.find(m => term.getName().includes(m.term));
+                        if (matched) {
+                            currentYueJiang = matched.jiang;
+                            currentAlias = matched.alias;
+                            break;
+                        }
+                        tempLunar = Lunar.fromSolar(term.getSolar().next(-1));
+                    }
+                    if (!currentYueJiang) {
+                        currentYueJiang = "子"; 
+                        currentAlias = "神后";
+                    }
+                }
+
+                // 旬空计算
+                const getXunKong = (stem, branch) => {
+                    const startIdx = (ZHI.indexOf(branch) - GAN.indexOf(stem) + 12) % 12;
+                    return [ZHI[(startIdx + 10) % 12], ZHI[(startIdx + 11) % 12]];
+                };
+                const voidArr = getXunKong(useStem, useBranch);
+
+                // 天盘排布
+                const hourIdx = ZHI.indexOf(hourP[1]);
+                const jiangIdx = ZHI.indexOf(currentYueJiang);
+                const tianPan = Array(12).fill("");
+                for (let i = 0; i < 12; i++) {
+                    const tianIdx = (i - hourIdx + jiangIdx + 24) % 12;
+                    tianPan[i] = ZHI[tianIdx];
+                }
+
+                // 贵神排布
+                const guiObj = GUI_REN_MAP[useStem] || GUI_REN_MAP["甲"];
+                const baseGui = guiObj.yang; // 默认采用阳贵人逻辑
+                const guiPosInTian = tianPan.indexOf(baseGui); 
+                const isClockwise = [11, 0, 1, 2, 3, 4].includes(guiPosInTian);
+                const shenPan = Array(12).fill("");
+                for (let i = 0; i < 12; i++) {
+                    const offset = isClockwise ? i : (12 - i) % 12;
+                    const pos = (guiPosInTian + offset) % 12;
+                    shenPan[pos] = SHI_ER_SHEN[i];
+                }
+
+                // 遁干排布
+                const stemPan = Array(12).fill("");
+                const stemStartIdx = GAN.indexOf(useStem);
+                const tianPosOfUseBranch = tianPan.indexOf(useBranch);
+                const stemCycle = [...GAN, GAN[0], GAN[1]];
+                for (let i = 0; i < 12; i++) {
+                    const pos = (tianPosOfUseBranch + i) % 12;
+                    stemPan[pos] = stemCycle[(stemStartIdx + i) % 12];
+                }
+
+                // 三传起法
+                const getPass = (startIdx, startVal) => {
+                    const first = tianPan[startIdx];
+                    const second = tianPan[ZHI.indexOf(first)];
+                    const third = tianPan[ZHI.indexOf(second)];
+                    return [third, second, first, startVal];
+                };
+
+                return {
+                    solarText: solar.toYmdHms(),
+                    lunarText: lunar.toString(),
+                    yearP, monthP, dayP, hourP,
+                    useStem, useBranch, yueJiang: currentYueJiang, yueJiangAlias: currentAlias, voidArr,
+                    tianPan, shenPan, stemPan,
+                    stemPass: getPass(ZHI.indexOf(JI_GONG[useStem]), useStem),
+                    branchPass: getPass(ZHI.indexOf(useBranch), useBranch)
+                };
+            }, [dateStr, manualYueJiang, manualPillar]);
+
+            const exportToPDF = () => {
+                setIsExporting(true);
+                const element = printRef.current;
+                const opt = {
+                    margin: [0.4, 0.4, 0.4, 0.4],
+                    filename: `九寶六壬排盘_${chart?.solarText.replace(/[:\s]/g, '_')}.pdf`,
+                    image: { type: 'jpeg', quality: 0.98 },
+                    html2canvas: { scale: 2, useCORS: true, backgroundColor: '#050505' },
+                    jsPDF: { unit: 'in', format: 'a4', orientation: 'portrait' }
+                };
+                
+                html2pdf().set(opt).from(element).save().then(() => {
+                    setIsExporting(false);
+                });
+            };
+
+            if (!chart) return (
+                <div className="flex items-center justify-center min-h-screen text-2xl font-black animate-pulse">
+                    正在开启绝学大门...
+                </div>
+            );
+
+            return (
+                <div className="max-w-2xl mx-auto space-y-4 md:space-y-6">
+                    
+                    {/* 操作控制台 (不导出) */}
+                    <div className="no-print bg-[#0f0f0f] p-4 rounded-xl border border-[#d4af37]/30 shadow-2xl space-y-4">
+                        <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
+                            <div className="flex items-center gap-2 w-full sm:w-auto">
+                                <span className="text-xs font-bold text-slate-400 whitespace-nowrap">起局时间:</span>
+                                <input 
+                                    type="datetime-local" 
+                                    className="w-full sm:w-auto flex-1 sm:flex-none"
+                                    value={dateStr}
+                                    onChange={(e) => setDateStr(e.target.value)}
+                                />
+                            </div>
+                            <button 
+                                onClick={exportToPDF}
+                                disabled={isExporting}
+                                className={`w-full sm:w-auto px-6 py-2 rounded font-bold transition-all flex items-center justify-center gap-2 shadow-lg ${isExporting ? 'bg-slate-700 text-slate-500 cursor-not-allowed' : 'gold-bg hover:bg-[#b8962d] active:scale-95'}`}
+                            >
+                                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                </svg>
+                                {isExporting ? '正在生成报告...' : '一页导出 PDF'}
+                            </button>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="flex items-center justify-between bg-[#151515] p-2 px-3 rounded border border-white/5">
+                                <span className="text-xs font-bold text-slate-400">手动月将:</span>
+                                <select value={manualYueJiang} onChange={(e)=>setManualYueJiang(e.target.value)}>
+                                    <option value="">自动测算</option>
+                                    {ZHI.map(z => <option key={z} value={z}>{z}</option>)}
+                                </select>
+                            </div>
+                            <div className="flex items-center justify-between bg-[#151515] p-2 px-3 rounded border border-white/5">
+                                <span className="text-xs font-bold text-slate-400">手动用神:</span>
+                                <select value={manualPillar} onChange={(e)=>setManualPillar(e.target.value)}>
+                                    <option value="">自动测算</option>
+                                    {SIXTY_JIAZI.map(p => <option key={p} value={p}>{p}</option>)}
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* 排盘主体报告区 (导出PDF的内容) */}
+                    <div ref={printRef} className="pdf-content bg-[#0a0a0a] p-4 sm:p-6 md:p-8 border-2 border-[#d4af37] shadow-[0_0_50px_rgba(212,175,55,0.2)] space-y-4 sm:space-y-6">
+                        
+                        {/* 品牌页眉 */}
+                        <div className="text-center border-b border-[#d4af37] pb-4 sm:pb-6">
+                            <div className="text-3xl sm:text-5xl font-black tracking-[0.25em] mb-2 drop-shadow-lg text-[#d4af37]">九寶六壬</div>
+                            <div className="text-[10px] sm:text-xs tracking-[0.3em] text-slate-500 mb-4 uppercase">WWW.JIUBAOQIMEN.COM</div>
+                            <div className="text-[10px] sm:text-xs font-bold gold-bg inline-block px-10 py-1.5 rounded-full shadow-lg">传承绝学 · 造福人类</div>
+                        </div>
+
+                        {/* 时间轴 */}
+                        <div className="space-y-1 text-center border-y border-[#d4af37]/20 py-3 sm:py-4">
+                            <div className="text-sm sm:text-lg font-bold">公历: {chart.solarText}</div>
+                            <div className="text-xs sm:text-sm font-medium opacity-70">农历: {chart.lunarText}</div>
+                        </div>
+
+                        {/* 四柱课式 */}
+                        <div className="flex justify-between items-center px-2">
+                            <div className="flex gap-4 sm:gap-8 text-3xl sm:text-5xl font-black text-[#d4af37]">
+                                <div className="flex flex-col items-center"><span>{chart.yearP[0]}</span><span>{chart.yearP[1]}</span></div>
+                                <div className="flex flex-col items-center"><span>{chart.monthP[0]}</span><span>{chart.monthP[1]}</span></div>
+                                <div className="flex flex-col items-center border-b-4 border-white pb-1"><span>{chart.dayP[0]}</span><span>{chart.dayP[1]}</span></div>
+                                <div className="flex flex-col items-center"><span>{chart.hourP[0]}</span><span>{chart.hourP[1]}</span></div>
+                            </div>
+                            <div className="text-right space-y-0.5 sm:space-y-1">
+                                <div className="text-[8px] opacity-40 uppercase tracking-widest text-[#d4af37]">System Information</div>
+                                <div className="text-xs sm:text-lg">用神：<span className="font-black text-white ml-1">{chart.useStem}{chart.useBranch}</span></div>
+                                <div className="text-xs sm:text-lg">月将：<span className="font-black text-white ml-1">{chart.yueJiang}({chart.yueJiangAlias})</span></div>
+                                <div className="text-xs sm:text-lg">空亡：<span className="font-black text-white ml-1">{chart.voidArr.join("")}</span></div>
+                            </div>
+                        </div>
+
+                        {/* 天地大盘 */}
+                        <div className="palace-grid w-full aspect-square shadow-2xl">
+                            {Array.from({length: 16}).map((_, i) => {
+                                const config = PALACE_MAP.find(p => p.ui === i);
+                                if (!config) {
+                                    // 盘心装饰
+                                    if (i === 5) return <div key={i} className="col-span-2 row-span-2 bg-[#080808] flex items-center justify-center border border-[#d4af37]/10 relative overflow-hidden">
+                                        <div className="text-white/5 text-4xl sm:text-8xl font-black select-none tracking-widest transform -rotate-12">九寶</div>
+                                    </div>
+                                    if ([6, 9, 10].includes(i)) return null;
+                                    return <div key={i} className="bg-[#080808]"></div>;
+                                }
+
+                                const zIdx = config.zIndex;
+                                const tian = chart.tianPan[zIdx];
+                                const isVoid = chart.voidArr.includes(tian);
+
+                                return (
+                                    <div key={i} className="palace-cell group">
+                                        <div className="text-[9px] sm:text-sm text-slate-500 font-bold mb-0.5">{chart.stemPan[zIdx]}</div>
+                                        <div className="text-[9px] sm:text-sm text-amber-600/90 mb-0.5">{chart.shenPan[zIdx]}</div>
+                                        <div className="text-xl sm:text-4xl font-black flex items-center justify-center text-white my-1 sm:my-2">
+                                            {isVoid ? <div className="void-circle">{tian}</div> : tian}
+                                        </div>
+                                        <div className="text-[9px] sm:text-sm font-bold text-slate-700">{ZHI[zIdx]}</div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+
+                        {/* 三传分析与时运命 */}
+                        <div className="flex justify-between items-start pt-6 sm:pt-8 border-t border-[#d4af37]/40">
+                            <div className="flex gap-8 sm:gap-16">
+                                <div className="flex flex-col items-center space-y-1 sm:space-y-2 text-xl sm:text-3xl text-white font-serif">
+                                    {chart.stemPass.map((p, idx) => (
+                                        <span key={idx} className={idx === 3 ? "text-[#d4af37] font-black border-t-2 border-[#d4af37] mt-2 pt-1" : ""}>{p}</span>
+                                    ))}
+                                    <span className="text-[8px] sm:text-[10px] text-slate-500 uppercase mt-1">Stem Pass</span>
+                                </div>
+                                <div className="flex flex-col items-center space-y-1 sm:space-y-2 text-xl sm:text-3xl text-white font-serif">
+                                    {chart.branchPass.map((p, idx) => (
+                                        <span key={idx} className={idx === 3 ? "text-[#d4af37] font-black border-t-2 border-[#d4af37] mt-2 pt-1" : ""}>{p}</span>
+                                    ))}
+                                    <span className="text-[8px] sm:text-[10px] text-slate-500 uppercase mt-1">Branch Pass</span>
+                                </div>
+                            </div>
+                            <div className="flex flex-col items-center space-y-3 sm:space-y-4 text-3xl sm:text-5xl font-black pr-2 sm:pr-10 text-white font-serif text-center">
+                                <div className="relative">
+                                    <span className="border-b-2 border-[#d4af37] w-12 sm:w-16 block pb-2">{chart.hourP[1]}</span>
+                                    <span className="absolute -left-6 top-1/2 -translate-y-1/2 text-[8px] sm:text-[10px] text-slate-500 rotate-90">Time</span>
+                                </div>
+                                <div className="relative">
+                                    <span className="border-b-2 border-[#d4af37] w-12 sm:w-16 block pb-2">{chart.yueJiang}</span>
+                                    <span className="absolute -left-6 top-1/2 -translate-y-1/2 text-[8px] sm:text-[10px] text-slate-500 rotate-90">Luck</span>
+                                </div>
+                                <div className="relative">
+                                    <span className="w-12 sm:w-16 block">未</span>
+                                    <span className="absolute -left-6 top-1/2 -translate-y-1/2 text-[8px] sm:text-[10px] text-slate-500 rotate-90">Fate</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* 页脚 */}
+                        <div className="text-center text-[7px] sm:text-[10px] text-slate-700 pt-6 uppercase tracking-[0.5em] font-sans">
+                            Authenticated Heritage · Digitalized Metaphysics · Jiubao Engine
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
